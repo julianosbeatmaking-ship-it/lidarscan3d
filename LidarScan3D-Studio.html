@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LidarScan3D Studio</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e7e9ee; --muted:#8a92a3;
+    --accent:#4f8cff; --accent2:#2a5bd7; --ok:#3ecf8e; --warn:#f5a524;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .app{display:grid;grid-template-columns:320px 1fr;height:100vh}
+  aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:18px 16px 30px}
+  h1{font-size:17px;margin:0 0 2px;letter-spacing:.2px}
+  .sub{color:var(--muted);font-size:12px;margin-bottom:16px}
+  h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:20px 0 8px}
+  .drop{border:1.5px dashed var(--line);border-radius:10px;padding:16px;text-align:center;cursor:pointer;color:var(--muted);transition:.15s}
+  .drop:hover,.drop.over{border-color:var(--accent);color:var(--text);background:#4f8cff10}
+  .drop b{color:var(--text)}
+  button{font:inherit;color:var(--text);background:#222734;border:1px solid var(--line);border-radius:8px;padding:7px 10px;cursor:pointer;transition:.12s}
+  button:hover:not(:disabled){border-color:#3a4252;background:#283041}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button.primary:hover:not(:disabled){background:var(--accent2)}
+  .row{display:flex;gap:6px;align-items:center;margin:6px 0}
+  .row > *{flex:1}
+  .row label{flex:1.3;color:var(--muted);font-size:13px}
+  select,input[type=number],input[type=text]{font:inherit;color:var(--text);background:#10131a;border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:100%}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .stat{background:#10131a;border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+  .stat span{display:block;color:var(--muted);font-size:11px}
+  .stat b{font-variant-numeric:tabular-nums}
+  .formats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .formats button.sel{border-color:var(--accent);background:#4f8cff22}
+  .hint{color:var(--muted);font-size:12px;margin:4px 0 0}
+  main{position:relative}
+  #view{position:absolute;inset:0}
+  .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);pointer-events:none;text-align:center;padding:20px}
+  .toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);background:#1e2430;border:1px solid var(--line);padding:9px 14px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none}
+  .toast.show{opacity:1}
+  .busy{position:absolute;inset:0;background:#0f111599;display:none;align-items:center;justify-content:center;font-weight:600}
+  .busy.show{display:flex}
+  @media (max-width:760px){ .app{grid-template-columns:1fr;grid-template-rows:55vh auto;height:auto} main{height:55vh;order:-1} aside{border-right:0} }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <h1>LidarScan3D Studio</h1>
+    <div class="sub">Nettoyer un scan 3D et l'exporter en STL, OBJ, 3MF ou PLY. Tout reste sur ton appareil.</div>
+
+    <div class="drop" id="drop"><b>Ouvrir un scan</b><br>glisser-déposer ou cliquer<br><small>OBJ · STL · PLY · 3MF</small></div>
+    <input type="file" id="file" accept=".obj,.stl,.ply,.3mf" hidden>
+
+    <h2>Infos</h2>
+    <div class="stats">
+      <div class="stat"><span>Triangles</span><b id="sTris">–</b></div>
+      <div class="stat"><span>Sommets</span><b id="sVerts">–</b></div>
+      <div class="stat" style="grid-column:span 2"><span>Dimensions (L × P × H)</span><b id="sSize">–</b></div>
+    </div>
+
+    <h2>Import</h2>
+    <div class="row"><label>Unité du fichier</label>
+      <select id="unit"><option value="1">mm</option><option value="10">cm</option><option value="1000">m</option></select></div>
+    <div class="row"><label>Axe vertical</label>
+      <select id="upAxis"><option value="z">Z (impression 3D)</option><option value="y">Y</option></select></div>
+    <p class="hint">Les exports de l'app iPhone sont en mm, axe Z.</p>
+
+    <h2>Nettoyage</h2>
+    <div class="row"><button id="bLargest" disabled>Garder l'objet principal</button></div>
+    <div class="row"><label>Couper le sol : <b id="cutVal">0</b> mm</label></div>
+    <input type="range" id="cut" min="0" max="100" value="0" disabled>
+    <div class="row"><button id="bCut" disabled>Appliquer la coupe</button></div>
+    <div class="row"><label>Simplifier à <b id="simpVal">50</b> %</label></div>
+    <input type="range" id="simp" min="5" max="95" value="50" disabled>
+    <div class="row"><button id="bSimp" disabled>Simplifier</button></div>
+    <p class="hint">La simplification peut être lente au-delà de ~150 000 triangles.</p>
+
+    <h2>Orientation & taille</h2>
+    <div class="row">
+      <button data-rot="x" disabled>↻ X</button><button data-rot="y" disabled>↻ Y</button><button data-rot="z" disabled>↻ Z</button>
+    </div>
+    <div class="row"><label>Plus grande dimension (mm)</label><input type="number" id="target" min="1" step="1" disabled></div>
+    <div class="row"><button id="bScale" disabled>Mettre à l'échelle</button></div>
+    <div class="row"><button id="bUndo" disabled>↶ Annuler</button></div>
+
+    <h2>Export</h2>
+    <div class="formats" id="formats">
+      <button data-f="stl" class="sel">STL</button><button data-f="obj">OBJ</button>
+      <button data-f="3mf">3MF</button><button data-f="ply">PLY</button>
+    </div>
+    <div class="row" style="margin-top:8px"><input type="text" id="name" value="scan"></div>
+    <div class="row"><button class="primary" id="bExport" disabled>Télécharger</button></div>
+    <p class="hint">Export en millimètres, axe Z vers le haut, objet posé à z = 0.</p>
+  </aside>
+  <main>
+    <div id="view"></div>
+    <div class="empty" id="empty">Ouvre un fichier exporté depuis l'app iPhone (ou n'importe quel scan)</div>
+    <div class="busy" id="busy">Traitement…</div>
+    <div class="toast" id="toast"></div>
+  </main>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { SimplifyModifier } from 'three/addons/modifiers/SimplifyModifier.js';
+import { zipSync, strToU8 } from 'three/addons/libs/fflate.module.js';
+
+const $ = id => document.getElementById(id);
+
+// ---------- Vue 3D (interne : Y vers le haut, en mm) ----------
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1115);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1e6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(1, 2, 1.5); scene.add(sun);
+let grid = null, meshObj = null, cutPlane = null;
+const material = new THREE.MeshStandardMaterial({ color: 0xc8ccd6, roughness: .75, metalness: 0, side: THREE.DoubleSide });
+
+function resize(){ const r = view.getBoundingClientRect(); renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+// ---------- État ----------
+let geo = null;          // BufferGeometry indexée, position seulement, mm, Y en haut
+let rawLoaded = null;    // géométrie telle que chargée (avant unité/axe)
+const history = [];
+let format = 'stl';
+
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+function busy(on){ $('busy').classList.toggle('show', on); }
+async function work(fn){ busy(true); await new Promise(r => setTimeout(r, 30)); try { fn(); } catch(e){ console.error(e); toast('Erreur : ' + e.message); } busy(false); }
+
+// ---------- Chargement ----------
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => e.target.files[0] && loadFile(e.target.files[0]);
+['dragover','dragenter'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave','drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', e => e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]));
+view.addEventListener('dragover', e => e.preventDefault());
+view.addEventListener('drop', e => { e.preventDefault(); e.dataTransfer.files[0] && loadFile(e.dataTransfer.files[0]); });
+
+function objectToGeometry(obj){
+  const parts = [];
+  obj.updateMatrixWorld(true);
+  obj.traverse(o => {
+    if (!o.isMesh) return;
+    let g = o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    g = g.index ? g.toNonIndexed() : g;
+    const p = new THREE.BufferGeometry();
+    p.setAttribute('position', g.getAttribute('position'));
+    parts.push(p);
+  });
+  if (!parts.length) throw new Error('aucun maillage dans le fichier');
+  return parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+}
+
+function cleanGeometry(g){
+  const p = new THREE.BufferGeometry();
+  p.setAttribute('position', (g.index ? g.toNonIndexed() : g).getAttribute('position'));
+  return mergeVertices(p, 1e-4);
+}
+
+async function loadFile(file){
+  const ext = file.name.split('.').pop().toLowerCase();
+  $('name').value = file.name.replace(/\.[^.]+$/, '') + '_print';
+  busy(true);
+  try {
+    const buf = await file.arrayBuffer();
+    let g;
+    if (ext === 'stl') g = new STLLoader().parse(buf);
+    else if (ext === 'ply') g = new PLYLoader().parse(buf);
+    else if (ext === 'obj') g = objectToGeometry(new OBJLoader().parse(new TextDecoder().decode(buf)));
+    else if (ext === '3mf') g = objectToGeometry(new ThreeMFLoader().parse(buf));
+    else throw new Error('format non pris en charge');
+    rawLoaded = g;
+    // Devine l'unité : très petit → mètres
+    g.computeBoundingBox();
+    const s = new THREE.Vector3(); g.boundingBox.getSize(s);
+    const m = Math.max(s.x, s.y, s.z);
+    $('unit').value = m < 5 ? '1000' : '1';
+    $('upAxis').value = 'z';
+    history.length = 0;
+    applyImportSettings();
+    $('empty').style.display = 'none';
+    toast(`${file.name} chargé`);
+  } catch(e){ console.error(e); toast('Impossible de lire ce fichier : ' + e.message); }
+  busy(false);
+}
+
+function applyImportSettings(){
+  if (!rawLoaded) return;
+  let g = rawLoaded.clone();
+  const k = parseFloat($('unit').value);
+  g.scale(k, k, k);
+  if ($('upAxis').value === 'z') g.rotateX(-Math.PI / 2); // Z-up → Y-up (vue)
+  setGeo(cleanGeometry(g), false, true);
+}
+$('unit').onchange = applyImportSettings;
+$('upAxis').onchange = applyImportSettings;
+
+// ---------- Affichage ----------
+function placeOnFloor(g){
+  g.computeBoundingBox();
+  const b = g.boundingBox, c = new THREE.Vector3(); b.getCenter(c);
+  g.translate(-c.x, -b.min.y, -c.z);
+  g.computeBoundingBox();
+}
+
+function setGeo(g, pushHistory = true, reframe = false){
+  if (pushHistory && geo) { history.push(geo); if (history.length > 15) history.shift(); }
+  placeOnFloor(g);
+  geo = g;
+  if (meshObj) { scene.remove(meshObj); meshObj.geometry.dispose(); }
+  const disp = g.clone(); disp.computeVertexNormals();
+  meshObj = new THREE.Mesh(disp, material);
+  scene.add(meshObj);
+
+  const size = new THREE.Vector3(); g.boundingBox.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z) || 1;
+  if (grid) scene.remove(grid);
+  const step = Math.pow(10, Math.floor(Math.log10(maxDim)));
+  grid = new THREE.GridHelper(Math.ceil(maxDim * 2 / step) * step, Math.ceil(maxDim * 2 / step), 0x3a4252, 0x232836);
+  scene.add(grid);
+
+  if (reframe) {
+    camera.position.set(maxDim * 1.2, maxDim * .9, maxDim * 1.4);
+    controls.target.set(0, size.y / 2, 0);
+    camera.near = maxDim / 1000; camera.far = maxDim * 100; camera.updateProjectionMatrix();
+  }
+  // UI
+  const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
+  $('sTris').textContent = tris.toLocaleString('fr-FR');
+  $('sVerts').textContent = g.attributes.position.count.toLocaleString('fr-FR');
+  $('sSize').textContent = `${size.x.toFixed(1)} × ${size.z.toFixed(1)} × ${size.y.toFixed(1)} mm`;
+  $('target').value = maxDim.toFixed(1);
+  $('cut').max = (size.y * .5).toFixed(1); $('cut').step = (size.y / 500).toFixed(3); $('cut').value = 0; updateCut();
+  document.querySelectorAll('aside button, aside input').forEach(el => { if (el.id !== 'bUndo') el.disabled = false; });
+  $('bUndo').disabled = history.length === 0;
+}
+
+// ---------- Outils maillage ----------
+function compact(g, keepTri){
+  const idx = g.index.array, pos = g.attributes.position.array;
+  const remap = new Int32Array(g.attributes.position.count).fill(-1);
+  const newPos = [], newIdx = [];
+  for (let t = 0; t < keepTri.length; t++){
+    if (!keepTri[t]) continue;
+    for (let k = 0; k < 3; k++){
+      const v = idx[t*3+k];
+      if (remap[v] < 0){ remap[v] = newPos.length / 3; newPos.push(pos[v*3], pos[v*3+1], pos[v*3+2]); }
+      newIdx.push(remap[v]);
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
+  out.setIndex(newPos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(newIdx, 1) : new THREE.Uint16BufferAttribute(newIdx, 1));
+  return out;
+}
+
+function largestComponent(g){
+  const idx = g.index.array, n = g.attributes.position.count, nt = idx.length / 3;
+  const parent = new Int32Array(n); for (let i = 0; i < n; i++) parent[i] = i;
+  const find = x => { while (parent[x] !== x){ parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent[a] = b; };
+  for (let t = 0; t < nt; t++){ union(idx[t*3], idx[t*3+1]); union(idx[t*3], idx[t*3+2]); }
+  const count = new Map();
+  for (let t = 0; t < nt; t++){ const r = find(idx[t*3]); count.set(r, (count.get(r) || 0) + 1); }
+  let best = -1, bestN = -1; for (const [r, c] of count) if (c > bestN){ best = r; bestN = c; }
+  const keep = new Uint8Array(nt);
+  for (let t = 0; t < nt; t++) keep[t] = find(idx[t*3]) === best ? 1 : 0;
+  return { geo: compact(g, keep), removed: count.size - 1 };
+}
+
+$('bLargest').onclick = () => work(() => {
+  const r = largestComponent(geo);
+  setGeo(r.geo);
+  toast(r.removed ? `${r.removed} fragment(s) supprimé(s)` : 'Aucun fragment isolé');
+});
+
+function updateCut(){
+  const h = parseFloat($('cut').value) || 0;
+  $('cutVal').textContent = h.toFixed(1);
+  if (!geo) return;
+  if (!cutPlane){
+    cutPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xff5a5a, transparent: true, opacity: .25, side: THREE.DoubleSide, depthWrite: false }));
+    cutPlane.rotation.x = -Math.PI / 2; scene.add(cutPlane);
+  }
+  const s = new THREE.Vector3(); geo.boundingBox.getSize(s);
+  cutPlane.scale.set(s.x * 1.3 || 1, s.z * 1.3 || 1, 1);
+  cutPlane.position.y = h; cutPlane.visible = h > 0;
+}
+$('cut').oninput = updateCut;
+$('bCut').onclick = () => work(() => {
+  const h = parseFloat($('cut').value) || 0;
+  if (h <= 0) return toast('Déplace le curseur pour choisir la hauteur de coupe');
+  const idx = geo.index.array, pos = geo.attributes.position.array, nt = idx.length / 3;
+  const keep = new Uint8Array(nt); const y0 = geo.boundingBox.min.y + h;
+  for (let t = 0; t < nt; t++){
+    const cy = (pos[idx[t*3]*3+1] + pos[idx[t*3+1]*3+1] + pos[idx[t*3+2]*3+1]) / 3;
+    keep[t] = cy >= y0 ? 1 : 0;
+  }
+  setGeo(compact(geo, keep));
+  toast('Sol coupé — pense à « Garder l\'objet principal »');
+});
+
+$('simp').oninput = () => $('simpVal').textContent = $('simp').value;
+$('bSimp').onclick = () => work(() => {
+  const ratio = parseInt($('simp').value) / 100;
+  const n = geo.attributes.position.count;
+  const simplified = new SimplifyModifier().modify(geo, Math.floor(n * (1 - ratio)));
+  setGeo(cleanGeometry(simplified));
+  toast('Maillage simplifié');
+});
+
+document.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => work(() => {
+  const g = geo.clone(); const a = Math.PI / 2;
+  ({ x: () => g.rotateX(a), y: () => g.rotateY(a), z: () => g.rotateZ(a) })[b.dataset.rot]();
+  setGeo(g);
+}));
+
+$('bScale').onclick = () => work(() => {
+  const s = new THREE.Vector3(); geo.boundingBox.getSize(s);
+  const target = parseFloat($('target').value); const cur = Math.max(s.x, s.y, s.z);
+  if (!(target > 0)) return;
+  const g = geo.clone(); const k = target / cur; g.scale(k, k, k); setGeo(g);
+  toast(`Échelle ×${k.toFixed(3)}`);
+});
+
+$('bUndo').onclick = () => { if (history.length) setGeo(history.pop(), false); };
+
+// ---------- Export (mm, Z en haut) ----------
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+  format = b.dataset.f;
+  document.querySelectorAll('[data-f]').forEach(x => x.classList.toggle('sel', x === b));
+});
+
+function exportData(){
+  const g = geo.clone(); g.rotateX(Math.PI / 2); // Y-up → Z-up
+  g.computeBoundingBox(); g.translate(0, 0, -g.boundingBox.min.z);
+  const pos = g.attributes.position.array, idx = g.index.array, nv = pos.length / 3, nt = idx.length / 3;
+  const f = v => v.toFixed(3);
+
+  if (format === 'stl'){
+    const dv = new DataView(new ArrayBuffer(84 + nt * 50));
+    dv.setUint32(80, nt, true);
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+    let o = 84;
+    for (let t = 0; t < nt; t++){
+      a.fromArray(pos, idx[t*3]*3); b.fromArray(pos, idx[t*3+1]*3); c.fromArray(pos, idx[t*3+2]*3);
+      n.subVectors(c, b).cross(new THREE.Vector3().subVectors(a, b)).normalize();
+      for (const v of [n, a, b, c]){ dv.setFloat32(o, v.x, true); dv.setFloat32(o+4, v.y, true); dv.setFloat32(o+8, v.z, true); o += 12; }
+      o += 2;
+    }
+    return new Blob([dv.buffer], { type: 'model/stl' });
+  }
+  if (format === 'obj'){
+    const lines = ['# LidarScan3D Studio - mm'];
+    for (let i = 0; i < nv; i++) lines.push(`v ${f(pos[i*3])} ${f(pos[i*3+1])} ${f(pos[i*3+2])}`);
+    for (let t = 0; t < nt; t++) lines.push(`f ${idx[t*3]+1} ${idx[t*3+1]+1} ${idx[t*3+2]+1}`);
+    return new Blob([lines.join('\n')], { type: 'text/plain' });
+  }
+  if (format === 'ply'){
+    const header = `ply\nformat binary_little_endian 1.0\ncomment LidarScan3D Studio (mm)\nelement vertex ${nv}\nproperty float x\nproperty float y\nproperty float z\nelement face ${nt}\nproperty list uchar int vertex_indices\nend_header\n`;
+    const dv = new DataView(new ArrayBuffer(nv * 12 + nt * 13)); let o = 0;
+    for (let i = 0; i < nv * 3; i++){ dv.setFloat32(o, pos[i], true); o += 4; }
+    for (let t = 0; t < nt; t++){ dv.setUint8(o++, 3); for (let k = 0; k < 3; k++){ dv.setInt32(o, idx[t*3+k], true); o += 4; } }
+    return new Blob([header, dv.buffer], { type: 'application/octet-stream' });
+  }
+  // 3MF
+  const parts = ['<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="fr-FR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n<resources><object id="1" type="model"><mesh><vertices>'];
+  for (let i = 0; i < nv; i++) parts.push(`<vertex x="${f(pos[i*3])}" y="${f(pos[i*3+1])}" z="${f(pos[i*3+2])}"/>`);
+  parts.push('</vertices><triangles>');
+  for (let t = 0; t < nt; t++) parts.push(`<triangle v1="${idx[t*3]}" v2="${idx[t*3+1]}" v3="${idx[t*3+2]}"/>`);
+  parts.push('</triangles></mesh></object></resources>\n<build><item objectid="1"/></build>\n</model>');
+  const zip = zipSync({
+    '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
+    '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
+    '3D/3dmodel.model': strToU8(parts.join('\n'))
+  }, { level: 6 });
+  return new Blob([zip], { type: 'model/3mf' });
+}
+
+// Hébergé sur claude.ai : passe par la capacité « downloads » (fichier livré dans un .zip,
+// car STL/OBJ/3MF/PLY n'y sont pas autorisés directement). Fichier ouvert en local : téléchargement direct.
+let downloads = null;
+try { window.claude?.use?.('downloads').then(d => { downloads = d; }).catch(() => {}); } catch(e) {}
+
+$('bExport').onclick = async () => {
+  if (!geo) return;
+  busy(true); await new Promise(r => setTimeout(r, 30));
+  try {
+    const blob = exportData();
+    const fname = ($('name').value || 'scan') + '.' + format;
+    if (downloads) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const zip = zipSync({ [fname]: bytes }, { level: 0 });
+      busy(false);
+      await downloads.save({ filename: fname.replace(/\.[^.]+$/, '') + '_' + format + '.zip', data: zip });
+      toast(`${fname} enregistré (dans un .zip)`);
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = fname;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast(`${fname} téléchargé (${(blob.size / 1048576).toFixed(1)} Mo)`);
+    }
+  } catch(e) {
+    console.error(e);
+    toast(e && e.code === 'declined' ? 'Enregistrement annulé' : 'Export impossible : ' + (e.message || e.code));
+  }
+  busy(false);
+};
+</script>
+</body>
+</html>

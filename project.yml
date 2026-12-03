@@ -1,0 +1,36 @@
+# Décrit le projet Xcode ; il est généré automatiquement par GitHub (XcodeGen).
+name: LidarScan3D
+options:
+  bundleIdPrefix: com.monnom
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  LidarScan3D:
+    type: application
+    platform: iOS
+    sources:
+      - path: LidarScan3D.swiftpm
+        excludes:
+          - Package.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.monnom.lidarscan3d
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: LidarScan3D
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSCameraUsageDescription: La caméra et le LiDAR servent à scanner des objets en 3D.
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arkit]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
