@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import Compression
 
 enum ExportFormat: String, CaseIterable, Identifiable {
     case stl = "STL", obj = "OBJ", threeMF = "3MF", ply = "PLY"
@@ -127,20 +128,40 @@ struct ZipWriter {
         let nameData = Data(name.utf8)
         let crc = CRC32.checksum(data)
         let offset = UInt32(body.count)
+        // Compression « deflate » (3MF jusqu'à 5× plus léger) si elle fait gagner de la place
+        let packed = Self.deflate(data)
+        let stored = packed ?? data
+        let method: UInt16 = packed == nil ? 0 : 8
         // En-tête local
-        body.le(UInt32(0x04034b50)); body.le(UInt16(20)); body.le(UInt16(0)); body.le(UInt16(0))
+        body.le(UInt32(0x04034b50)); body.le(UInt16(20)); body.le(UInt16(0)); body.le(method)
         body.le(UInt16(0)); body.le(UInt16(33)) // heure / date (1980-01-01)
-        body.le(crc); body.le(UInt32(data.count)); body.le(UInt32(data.count))
+        body.le(crc); body.le(UInt32(stored.count)); body.le(UInt32(data.count))
         body.le(UInt16(nameData.count)); body.le(UInt16(0))
-        body.append(nameData); body.append(data)
+        body.append(nameData); body.append(stored)
         // Répertoire central
         central.le(UInt32(0x02014b50)); central.le(UInt16(20)); central.le(UInt16(20))
-        central.le(UInt16(0)); central.le(UInt16(0)); central.le(UInt16(0)); central.le(UInt16(33))
-        central.le(crc); central.le(UInt32(data.count)); central.le(UInt32(data.count))
+        central.le(UInt16(0)); central.le(method); central.le(UInt16(0)); central.le(UInt16(33))
+        central.le(crc); central.le(UInt32(stored.count)); central.le(UInt32(data.count))
         central.le(UInt16(nameData.count)); central.le(UInt16(0)); central.le(UInt16(0))
         central.le(UInt16(0)); central.le(UInt16(0)); central.le(UInt32(0)); central.le(offset)
         central.append(nameData)
         count += 1
+    }
+
+    /// Deflate brut (format attendu dans un zip) via le framework Compression d'Apple.
+    static func deflate(_ data: Data) -> Data? {
+        guard !data.isEmpty else { return nil }
+        let capacity = data.count
+        var dst = Data(count: capacity)
+        let n = dst.withUnsafeMutableBytes { d -> Int in
+            data.withUnsafeBytes { s -> Int in
+                guard let dp = d.bindMemory(to: UInt8.self).baseAddress,
+                      let sp = s.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_encode_buffer(dp, capacity, sp, data.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard n > 0, n < data.count else { return nil }
+        return dst.prefix(n)
     }
 
     func finish() -> Data {

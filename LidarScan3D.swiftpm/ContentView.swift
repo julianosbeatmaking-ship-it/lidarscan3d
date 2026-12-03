@@ -11,30 +11,25 @@ struct ContentView: View {
         NavigationStack {
             List {
                 Section {
-                    NavigationLink {
-                        ObjectCaptureScreen()
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading) {
-                                Text("Object Capture – haute qualité").font(.headline)
-                                Text("Petits et moyens objets (5 cm – 1 m), détails fins")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: { Image(systemName: "cube.transparent") }
-                    }
-                    NavigationLink {
-                        LidarScanScreen()
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading) {
-                                Text("Scan LiDAR – rapide").font(.headline)
-                                Text("Gros objets, meubles, pièces (précision ~1–2 cm)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: { Image(systemName: "dot.radiowaves.left.and.right") }
-                    }
+                    modeLink("Objet – photo (recommandé)", "Le plus détaillé, avec couleurs. Objets de 5 cm à 1 m.",
+                             "camera.aperture") { ObjectCaptureScreen() }
+                    modeLink("Objet – LiDAR précis", "Rapide, fonctionne sur les objets unis. Précision 0,5 à 4 mm selon la taille.",
+                             "cube.transparent") { ObjectLidarScreen() }
+                    modeLink("Pièce / gros meuble", "Maillage LiDAR de la pièce entière (précision 2–5 cm).",
+                             "house") { LidarScanScreen() }
                 } header: {
                     Text("Nouveau scan")
+                }
+
+                Section {
+                    modeLink("Moulage – LiDAR précis", "Boîte de 10 cm, précision ≈ 0,6 mm.",
+                             "mouth") { ObjectLidarScreen(initialHalfSize: 0.05, dental: true) }
+                    modeLink("Moulage – photo", "Object Capture avec conseils pour plâtre et résine.",
+                             "camera.macro") { ObjectCaptureScreen(dental: true) }
+                    modeLink("Dents en bouche (expérimental)", "Caméra avant Face ID, dents serrées. Approximatif, non médical.",
+                             "face.smiling") { MouthScanScreen() }
+                } header: {
+                    Text("Dentaire")
                 }
 
                 Section("Fichier existant") {
@@ -61,10 +56,12 @@ struct ContentView: View {
                         try? FileManager.default.removeItem(at: local)
                         try FileManager.default.copyItem(at: url, to: local)
                         var m = try MeshLoader.load(url: local)
-                        // STL/OBJ/PLY externes : souvent en mm → on repasse en mètres
+                        // Fichiers d'impression (en mm) : on repasse en mètres et l'axe Z vertical devient Y
                         if url.pathExtension.lowercased() != "usdz" {
                             let s = m.bounds.max - m.bounds.min
-                            if max(s.x, s.y, s.z) > 10 { m.vertices = m.vertices.map { $0 / 1000 } }
+                            if max(s.x, s.y, s.z) > 10 {
+                                m.vertices = m.vertices.map { SIMD3($0.x, $0.z, -$0.y) / 1000 }
+                            }
                         }
                         imported = m
                         error = nil
@@ -78,6 +75,22 @@ struct ContentView: View {
             }
             .navigationDestination(isPresented: $showExport) {
                 if let imported { ExportScreen(rawMesh: imported, hasLabels: false) }
+            }
+        }
+    }
+
+    private func modeLink<D: View>(_ title: String, _ subtitle: String, _ icon: String,
+                                   @ViewBuilder destination: @escaping () -> D) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: icon)
             }
         }
     }

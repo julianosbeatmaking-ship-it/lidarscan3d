@@ -41,24 +41,30 @@ struct Mesh {
         return out
     }
 
-    /// Fusionne les sommets proches (les morceaux de maillage ARKit se chevauchent).
-    func welded(tolerance: Float = 0.001) -> Mesh {
+    /// Fusionne les sommets situés dans une même cellule de `tolerance` mètres.
+    /// Petite tolérance (0,1 mm) = simple nettoyage ; grande tolérance = fichier allégé.
+    func welded(tolerance: Float = 0.0001) -> Mesh {
         struct Key: Hashable { let x, y, z: Int32 }
         var map: [Key: UInt32] = [:]
         var newIndex = [UInt32](repeating: 0, count: vertices.count)
         var out = Mesh()
+        var counts: [Float] = []
         for (i, v) in vertices.enumerated() {
             let q = v / tolerance
             let k = Key(x: Int32(q.x.rounded()), y: Int32(q.y.rounded()), z: Int32(q.z.rounded()))
             if let e = map[k] {
                 newIndex[i] = e
+                out.vertices[Int(e)] += v   // on fait la moyenne des sommets fusionnés
+                counts[Int(e)] += 1
             } else {
                 let n = UInt32(out.vertices.count)
                 map[k] = n
                 out.vertices.append(v)
+                counts.append(1)
                 newIndex[i] = n
             }
         }
+        for i in out.vertices.indices { out.vertices[i] /= counts[i] }
         var labels: [UInt8] = []
         for (fi, f) in faces.enumerated() {
             let a = newIndex[Int(f.x)], b = newIndex[Int(f.y)], c = newIndex[Int(f.z)]
@@ -114,6 +120,37 @@ struct Mesh {
             ? SIMD3(-center.x, -center.y, -b.min.z)
             : SIMD3(-center.x, -b.min.y, -center.z)
         out.vertices = out.vertices.map { $0 + offset }
+        return out
+    }
+
+    /// Retire les triangles situés sous la hauteur `y` (table, sol).
+    func cutBelow(y: Float) -> Mesh {
+        let keep = faces.indices.filter { i in
+            let f = faces[i]
+            return (vertices[Int(f.x)].y + vertices[Int(f.y)].y + vertices[Int(f.z)].y) / 3 >= y
+        }
+        return compacted(keepingFaces: keep)
+    }
+
+    /// Lissage de Taubin : enlève le « bruit » du LiDAR sans faire rétrécir l'objet.
+    func smoothed(iterations: Int = 5) -> Mesh {
+        var p = vertices
+        let n = p.count
+        func pass(_ factor: Float) {
+            var sum = [SIMD3<Float>](repeating: .zero, count: n)
+            var cnt = [Float](repeating: 0, count: n)
+            for t in faces {
+                let a = Int(t.x), b = Int(t.y), c = Int(t.z)
+                sum[a] += p[b] + p[c]; sum[b] += p[a] + p[c]; sum[c] += p[a] + p[b]
+                cnt[a] += 2; cnt[b] += 2; cnt[c] += 2
+            }
+            for i in 0..<n where cnt[i] > 0 {
+                p[i] += factor * (sum[i] / cnt[i] - p[i])
+            }
+        }
+        for _ in 0..<iterations { pass(0.5); pass(-0.53) }
+        var out = self
+        out.vertices = p
         return out
     }
 

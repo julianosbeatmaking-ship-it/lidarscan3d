@@ -10,6 +10,24 @@ struct ExportScreen: View {
     @State private var removeStructures = true
     @State private var keepLargest = true
     @State private var zUp = true
+    @State private var smooth = false
+    @State private var detail: Detail = .max
+    @State private var cutSlider: Double = 0   // valeur pendant le glissement
+    @State private var cutBottom: Double = 0   // valeur appliquée (mm)
+    @State private var generation = 0
+
+    enum Detail: String, CaseIterable, Identifiable {
+        case max = "Max", fine = "0,5 mm", light = "1 mm", ultra = "3 mm"
+        var id: String { rawValue }
+        var tolerance: Float {
+            switch self {
+            case .max: return 0.0001
+            case .fine: return 0.0005
+            case .light: return 0.001
+            case .ultra: return 0.003
+            }
+        }
+    }
     @State private var format: ExportFormat = .stl
     @State private var fileName = "scan"
 
@@ -36,8 +54,26 @@ struct ExportScreen: View {
                 if hasLabels {
                     Toggle("Retirer sol, murs, tables…", isOn: $removeStructures)
                 }
+                VStack(alignment: .leading) {
+                    Text("Couper le bas : \(Int(cutSlider)) mm")
+                    Slider(value: $cutSlider, in: 0...50, step: 1, onEditingChanged: { editing in
+                        if !editing { cutBottom = cutSlider }
+                    })
+                }
                 Toggle("Garder seulement l'objet principal", isOn: $keepLargest)
+                Toggle("Lisser les surfaces (réduit le bruit)", isOn: $smooth)
                 Toggle("Axe Z vers le haut (impression 3D)", isOn: $zUp)
+            }
+
+            Section {
+                Picker("Précision", selection: $detail) {
+                    ForEach(Detail.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("Précision / poids du fichier")
+            } footer: {
+                Text("« Max » garde tous les détails. 0,5 / 1 / 3 mm fusionnent les points plus proches que cette distance : fichier beaucoup plus léger, détails plus fins perdus.")
             }
 
             Section("Export") {
@@ -64,26 +100,34 @@ struct ExportScreen: View {
             }
 
             Section {
-                Text("Les fichiers sont en millimètres. Pour une retouche plus poussée (découpe du sol, simplification, mise à l'échelle), ouvre le fichier OBJ dans l'outil web LidarScan3D sur ton PC.")
+                Text(processed?.isEmpty == true
+                     ? "Le maillage est vide : réessaie en tournant plus lentement et en gardant l'objet dans la boîte."
+                     : "Les fichiers sont en millimètres. Pour une retouche plus poussée (simplification, mise à l'échelle), ouvre le fichier dans LidarScan3D Studio sur ton PC.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Traiter & exporter")
-        .task(id: "\(removeStructures)\(keepLargest)") { await reprocess() }
+        .task(id: "\(removeStructures)\(keepLargest)\(smooth)\(detail.rawValue)\(cutBottom)") { await reprocess() }
         .onChange(of: format) { exportURL = nil }
         .onChange(of: zUp) { exportURL = nil }
     }
 
     private func reprocess() async {
+        generation += 1
+        let myGeneration = generation
         busy = true
         exportURL = nil
         let raw = rawMesh, rs = removeStructures && hasLabels, kl = keepLargest
+        let sm = smooth, tol = detail.tolerance, cut = Float(cutBottom) / 1000
         let m = await Task.detached(priority: .userInitiated) { () -> Mesh in
-            var m = raw.welded(tolerance: 0.001)
+            var m = raw.welded(tolerance: tol)
             if rs { m = m.removingLabels(StructureLabels.all) }
+            if cut > 0 { m = m.cutBelow(y: m.bounds.min.y + cut) }
             if kl { m = m.largestComponent() }
+            if sm { m = m.smoothed() }
             return m
         }.value
+        guard myGeneration == generation else { return } // un réglage plus récent a déjà relancé le calcul
         processed = m
         scene = Self.makeScene(m)
         busy = false
